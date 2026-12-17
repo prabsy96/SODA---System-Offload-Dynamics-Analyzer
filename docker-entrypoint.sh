@@ -26,7 +26,11 @@ if [ -z "${SODA_QUIET:-}" ]; then
     echo "  SODA_ROOT:     ${SODA_ROOT}"
     echo "  SODA_OUTPUT:   ${SODA_OUTPUT}"
     echo "  HF_HOME:       ${HF_HOME}"
-    echo "  HF_TOKEN:      ${HF_TOKEN:+set (hidden)}${HF_TOKEN:-not set}"
+    if [ -n "${HF_TOKEN:-}" ]; then
+        echo "  HF_TOKEN:      set (hidden)"
+    else
+        echo "  HF_TOKEN:      not set"
+    fi
     echo "  BAREMETAL:     ${BAREMETAL_BINARY}"
     if command -v nvidia-smi &>/dev/null; then
         echo "  GPU:           $(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null || echo 'unknown')"
