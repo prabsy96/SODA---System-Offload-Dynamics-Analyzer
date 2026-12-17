@@ -47,12 +47,16 @@ flowchart LR
 ```bash
 conda create -y -n soda-311 python=3.11
 conda activate soda-311
-conda install -y -c pytorch -c nvidia pytorch pytorch-cuda=12.1
+python -m pip install "torch>=2.13.0" --index-url https://download.pytorch.org/whl/cu126
 git clone https://github.com/prabsy96/SODA---System-Offload-Dynamics-Analyzer.git
 cd SODA---System-Offload-Dynamics-Analyzer
 pip install -e .
 source env.sh   # required before every run
 ```
+
+For other CUDA versions or CPU-only use, select a compatible [official PyTorch wheel](https://pytorch.org/get-started/locally/) before installing SODA. Do not install archived benchmark environments for general use.
+
+SODA does not execute Hugging Face model-repository code by default. Only use `--trust-remote-code` with a model repository whose code you have reviewed and trust. Avoid loading untrusted checkpoints.
 
 ## Quick Start
 

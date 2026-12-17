@@ -20,6 +20,33 @@ from pathlib import Path
 from typing import Dict, Optional, Tuple
 
 
+_INFERENCE_SCRIPT = """\
+import sys
+import torch
+from transformers import AutoModelForCausalLM, AutoTokenizer
+
+model_name, batch_size, seq_len, max_new_tokens, precision, trust = sys.argv[1:]
+dtype = {"bfloat16": torch.bfloat16, "float16": torch.float16,
+         "float32": torch.float32}.get(precision, torch.bfloat16)
+trust_remote_code = trust == "1"
+model = AutoModelForCausalLM.from_pretrained(
+    model_name, dtype=dtype, device_map="auto", trust_remote_code=trust_remote_code,
+)
+tokenizer = AutoTokenizer.from_pretrained(model_name, trust_remote_code=trust_remote_code)
+inputs = tokenizer(
+    ["hello world"] * int(batch_size), return_tensors="pt",
+    max_length=int(seq_len), padding="max_length", truncation=True,
+)
+inputs = {key: value.cuda() for key, value in inputs.items()}
+with torch.no_grad():
+    model.generate(**inputs, max_new_tokens=int(max_new_tokens))
+torch.cuda.synchronize()
+with torch.no_grad():
+    model.generate(**inputs, max_new_tokens=int(max_new_tokens))
+torch.cuda.synchronize()
+"""
+
+
 def nvbit_profile_inference(
     model_name: str,
     generation_config: Dict,
@@ -38,7 +65,8 @@ def nvbit_profile_inference(
     Args:
         model_name: HuggingFace model name/path (e.g. "Qwen/Qwen1.5-MoE-A2.7B").
         generation_config: Dict with keys: batch_size, seq_len, max_new_tokens,
-                           precision (e.g. "bfloat16").
+                           precision (e.g. "bfloat16"), and optional boolean
+                           trust_remote_code (defaults to False).
         expert_type_map: Mapping of kernel_name -> expert_type for tagging.
                          Built from classify_kernel_entries() results.
         nvbit_lib_path: Path to compiled mem_reuse_tracker.so.
@@ -70,41 +98,15 @@ def nvbit_profile_inference(
         env["SODA_NVBIT_LOG"] = str(output_log)
         env["SODA_EXPERT_MAP"] = map_path
 
-        # Build the inference script inline
-        batch_size = generation_config.get("batch_size", 1)
-        seq_len = generation_config.get("seq_len", 128)
-        max_new_tokens = generation_config.get("max_new_tokens", 1)
-        precision = generation_config.get("precision", "bfloat16")
-
-        dtype_map = {
-            "bfloat16": "torch.bfloat16",
-            "float16": "torch.float16",
-            "float32": "torch.float32",
-        }
-        torch_dtype = dtype_map.get(precision, "torch.bfloat16")
-
-        inference_script = (
-            "import torch\n"
-            "from transformers import AutoModelForCausalLM, AutoTokenizer\n"
-            f"model = AutoModelForCausalLM.from_pretrained(\n"
-            f"    '{model_name}', torch_dtype={torch_dtype},\n"
-            f"    device_map='auto', trust_remote_code=True)\n"
-            f"tokenizer = AutoTokenizer.from_pretrained('{model_name}', trust_remote_code=True)\n"
-            f"inputs = tokenizer(['hello world'] * {batch_size},\n"
-            f"    return_tensors='pt', max_length={seq_len},\n"
-            f"    padding='max_length', truncation=True)\n"
-            f"inputs = {{k: v.cuda() for k, v in inputs.items()}}\n"
-            f"# Warmup\n"
-            f"with torch.no_grad():\n"
-            f"    model.generate(**inputs, max_new_tokens={max_new_tokens})\n"
-            f"torch.cuda.synchronize()\n"
-            f"# Measured inference (NVBit instruments this)\n"
-            f"with torch.no_grad():\n"
-            f"    model.generate(**inputs, max_new_tokens={max_new_tokens})\n"
-            f"torch.cuda.synchronize()\n"
-        )
-
-        cmd = [sys.executable, "-c", inference_script]
+        # Pass caller-supplied values as data, never as part of Python source.
+        cmd = [
+            sys.executable, "-c", _INFERENCE_SCRIPT, model_name,
+            str(int(generation_config.get("batch_size", 1))),
+            str(int(generation_config.get("seq_len", 128))),
+            str(int(generation_config.get("max_new_tokens", 1))),
+            str(generation_config.get("precision", "bfloat16")),
+            "1" if generation_config.get("trust_remote_code") is True else "0",
+        ]
 
         result = subprocess.run(
             cmd,

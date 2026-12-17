@@ -672,6 +672,11 @@ def get_args_parser() -> argparse.ArgumentParser:
         help="Hugging Face model name or path for profiling and analysis.",
     )
     parser.add_argument(
+        "--trust-remote-code",
+        action="store_true",
+        help="Execute custom Hugging Face model code only if you trust the repository.",
+    )
+    parser.add_argument(
         "--output-dir",
         type=Path,
         dest="output_dir",

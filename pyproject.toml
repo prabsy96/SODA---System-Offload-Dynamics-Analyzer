@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=84.1.0", "wheel>=0.46.2"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,7 +7,7 @@ name = "soda"
 version = "0.1.0"
 description = "System Offload Dynamics Analyzer (SODA): analyze CPU–GPU dynamics of PyTorch models."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = { text = "Apache-2.0 with additional terms" }
 authors = [{ name = "Prabhu Vellaisamy" }]
 classifiers = [
@@ -18,14 +18,14 @@ classifiers = [
   "Operating System :: POSIX :: Linux"
 ]
 dependencies = [
-  "accelerate>=1.3.0",
+  "accelerate>=1.16.0",
   "matplotlib",
   "numpy",
   "openpyxl>=3.1",
   "PyYAML>=6",
   "rich",
-  "torch>=2.6.0",
-  "transformers>=4.53.0",
+  "torch>=2.13.0",
+  "transformers>=5.10.0",
 ]
 
 [project.urls]
@@ -37,7 +37,7 @@ soda-cli = "soda:main"
 soda-cerebras-inference = "soda.cerebras.soda_inference:run_soda_gpt_inference"
 
 [project.optional-dependencies]
-test = ["pytest>=8"]
+test = ["pytest>=9.0.3"]
 
 [tool.setuptools]
 package-dir = { "" = "src" }

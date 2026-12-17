@@ -45,12 +45,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # ---------- Upgrade pip ----------
-RUN python -m pip install --no-cache-dir --upgrade pip setuptools wheel
+RUN python -m pip install --no-cache-dir --upgrade pip "setuptools>=84.1.0" "wheel>=0.46.2"
 
 # ---------- Install PyTorch with CUDA 12.6 support ----------
 # Largest layer — placed early for cache optimization
 RUN python -m pip install --no-cache-dir \
-    "torch>=2.6.0" \
+    "torch>=2.13.0" \
     --index-url https://download.pytorch.org/whl/cu126
 
 # ---------- Set up working directory ----------
