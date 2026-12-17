@@ -3,7 +3,7 @@ Experiment 1 Runner with Live Progress Tracking & Transparent Error Logging.
 Executes batch size scaling sweeps for Llama3 and GPT-2 models.
 """
 import os
-import sys
+import shlex
 import subprocess
 import time
 from pathlib import Path
@@ -11,7 +11,7 @@ from pathlib import Path
 CONFIG_DIR = Path("/cra-1684/igormolybog/SODA---System-Offload-Dynamics-Analyzer/configs/exp1_batch_scaling")
 OUTPUT_BASE_DIR = Path("/cra-1684/igormolybog/SODA---System-Offload-Dynamics-Analyzer/model_dir/soda_output")
 LOG_FILE = Path("/cra-1684/igormolybog/SODA---System-Offload-Dynamics-Analyzer/exp1_sweep_status.log")
-VENV_ACTIVATE = "/cra-1684/tutorial/igormolybog/venvs/r2.10/bin/activate"
+VENV_PYTHON = "/cra-1684/tutorial/igormolybog/venvs/r2.10/bin/python3"
 
 # We run key batch sizes for initial sweep
 MODELS = ["llama3", "gpt2"]
@@ -39,20 +39,21 @@ def run_single_experiment(model: str, bs: int, idx: int, total: int):
     run_out_dir = OUTPUT_BASE_DIR / f"exp1_{model}_bs_{bs}"
     run_out_dir.mkdir(parents=True, exist_ok=True)
 
-    cmd = (
-        f"source {VENV_ACTIVATE} && "
-        f"export PYTHONPATH=/cra-1684/igormolybog/SODA---System-Offload-Dynamics-Analyzer/src:$PYTHONPATH && "
-        f"python3 src/soda/cerebras/soda_cszoo.py fit {cfg_path} --disable_version_check -o {run_out_dir}"
-    )
+    cmd = [
+        VENV_PYTHON, "src/soda/cerebras/soda_cszoo.py", "fit",
+        str(cfg_path), "--disable_version_check", "-o", str(run_out_dir),
+    ]
+    env = os.environ.copy()
+    source_dir = str(CONFIG_DIR.parents[1] / "src")
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, (source_dir, env.get("PYTHONPATH"))))
 
-    log_message(f"Executing command:\n  {cmd}")
+    log_message(f"Executing command:\n  {shlex.join(cmd)}")
 
     start_time = time.time()
     try:
         process = subprocess.Popen(
             cmd,
-            shell=True,
-            executable="/bin/bash",
+            env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,

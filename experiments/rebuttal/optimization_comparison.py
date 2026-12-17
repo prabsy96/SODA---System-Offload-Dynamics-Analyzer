@@ -358,14 +358,14 @@ def load_model(
         raise ImportError("transformers library required")
 
     tokenizer = transformers.AutoTokenizer.from_pretrained(
-        model_name, trust_remote_code=True
+        model_name, trust_remote_code=False
     )
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
         tokenizer.pad_token_id = tokenizer.eos_token_id
 
     config = transformers.AutoConfig.from_pretrained(
-        model_name, trust_remote_code=True
+        model_name, trust_remote_code=False
     )
     if hasattr(config, "pad_token_id") and config.pad_token_id is None:
         config.pad_token_id = tokenizer.eos_token_id
@@ -378,7 +378,7 @@ def load_model(
     load_kwargs = dict(
         config=config,
         device_map=device,
-        trust_remote_code=True,
+        trust_remote_code=False,
         attn_implementation=attn_implementation,
     )
 

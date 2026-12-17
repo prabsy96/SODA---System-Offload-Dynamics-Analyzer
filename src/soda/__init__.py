@@ -822,6 +822,7 @@ class ModelTracer:
         """
         self.args = args
         self.model_name = args.model
+        self.trust_remote_code = getattr(args, "trust_remote_code", False)
 
         # Inference Mode
         self.use_vllm = getattr(args, "vllm", False)
@@ -1078,6 +1079,7 @@ class ModelTracer:
                 raise RuntimeError("vLLM requested with --vllm, but CUDA is not available.")
             self.llm = LLM(
                 model=self.model_name,
+                trust_remote_code=self.trust_remote_code,
                 enforce_eager=True,  # Disable cudagraph
                 tensor_parallel_size=self.num_gpus,
                 # dtype=self.args.precision,
@@ -1183,7 +1185,7 @@ class ModelTracer:
         return {
             "dtype": self.load_precision,
             "device_map": device_map,
-            "trust_remote_code": True,
+            "trust_remote_code": self.trust_remote_code,
         }
 
     def _convert_to_fp8(self, model: transformers.PreTrainedModel) -> transformers.PreTrainedModel:
@@ -1256,7 +1258,7 @@ class ModelTracer:
             from transformer_engine.common.recipe import DelayedScaling, Format
             from transformers import AutoModelForCausalLM, AutoConfig
             
-            config = AutoConfig.from_pretrained(model_name, trust_remote_code=True)
+            config = AutoConfig.from_pretrained(model_name, trust_remote_code=self.trust_remote_code)
             print("DEBUG: Loading model in BFloat16 before TE replacement...")
             
             # Load in bfloat16 first
@@ -1265,7 +1267,7 @@ class ModelTracer:
                 config=config,
                 torch_dtype=torch.bfloat16,
                 device_map="auto",
-                trust_remote_code=True,
+                trust_remote_code=self.trust_remote_code,
             )
             
             # Replace nn.Linear with TE Linear layers to enable FP8 autocast
@@ -1293,7 +1295,7 @@ class ModelTracer:
                 model_name,
                 torch_dtype=torch.bfloat16,  # Load as bf16, cast later
                 device_map="auto",
-                trust_remote_code=True,
+                trust_remote_code=self.trust_remote_code,
             )
             # Convert weights manually
             model = self._convert_to_fp8(model)
@@ -1307,7 +1309,7 @@ class ModelTracer:
                 model_name,
                 torch_dtype=torch.bfloat16,
                 device_map="auto",
-                trust_remote_code=True,
+                trust_remote_code=self.trust_remote_code,
             )
             model = self._convert_to_fp8(model)
             return model, None
@@ -1315,7 +1317,7 @@ class ModelTracer:
     def load_encoder(self) -> Tuple[transformers.PreTrainedModel, transformers.PreTrainedTokenizer]:
         """Loads an encoder-only model (e.g., BERT)."""
         # Load tokenizer first to get eos_token_id
-        tokenizer = transformers.AutoTokenizer.from_pretrained(self.model_name)
+        tokenizer = transformers.AutoTokenizer.from_pretrained(self.model_name, trust_remote_code=self.trust_remote_code)
         if tokenizer.pad_token is None:
             tokenizer.pad_token = tokenizer.eos_token
         
@@ -1354,13 +1356,13 @@ class ModelTracer:
     def load_decoder(self) -> Tuple[transformers.PreTrainedModel, transformers.PreTrainedTokenizer]:
         """Loads a decoder-only model (e.g., Llama)."""
         # Load tokenizer first to get eos_token_id
-        tokenizer = transformers.AutoTokenizer.from_pretrained(self.model_name, trust_remote_code=True)
+        tokenizer = transformers.AutoTokenizer.from_pretrained(self.model_name, trust_remote_code=self.trust_remote_code)
         if tokenizer.pad_token is None:
             tokenizer.pad_token = tokenizer.eos_token
             tokenizer.pad_token_id = tokenizer.eos_token_id
         
         # Load config and set pad_token_id before model initialization
-        config = transformers.AutoConfig.from_pretrained(self.model_name, trust_remote_code=True)
+        config = transformers.AutoConfig.from_pretrained(self.model_name, trust_remote_code=self.trust_remote_code)
         if hasattr(config, 'pad_token_id') and config.pad_token_id is None:
             config.pad_token_id = tokenizer.eos_token_id
         
@@ -1396,7 +1398,7 @@ class ModelTracer:
     
     def load_whisper(self) -> Tuple[transformers.PreTrainedModel, transformers.AutoProcessor]:
         """Loads Whisper encoder-decoder model."""
-        processor = transformers.AutoProcessor.from_pretrained(self.model_name)
+        processor = transformers.AutoProcessor.from_pretrained(self.model_name, trust_remote_code=self.trust_remote_code)
         
         kwargs = self.get_kwargs()
         if self.compile_type == "torch.compile":

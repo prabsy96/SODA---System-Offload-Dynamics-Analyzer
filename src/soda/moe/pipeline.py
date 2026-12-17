@@ -138,7 +138,8 @@ class MoEProfilePipeline:
 
         print(f"[MoE CUPTI Profile] Loading model: {self.model_name}")
         dtype = getattr(torch, self.precision, torch.bfloat16)
-        tokenizer = AutoTokenizer.from_pretrained(self.model_name)
+        trust_remote_code = getattr(self.args, "trust_remote_code", False)
+        tokenizer = AutoTokenizer.from_pretrained(self.model_name, trust_remote_code=trust_remote_code)
         parallelism = getattr(self.args, "parallelism", "tp")
         if parallelism == "tp":
             device_map = "auto"
@@ -148,7 +149,8 @@ class MoEProfilePipeline:
 
         model = AutoModelForCausalLM.from_pretrained(
             self.model_name,
-            torch_dtype=dtype,
+            dtype=dtype,
+            trust_remote_code=trust_remote_code,
             device_map=device_map,
         )
         if device_map is None:

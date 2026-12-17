@@ -135,7 +135,7 @@ def main() -> None:
         run_precision = cfg.get("precision", precision)
 
         try:
-            model_config = AutoConfig.from_pretrained(model, trust_remote_code=True)
+            model_config = AutoConfig.from_pretrained(model, trust_remote_code=False)
             max_pos = getattr(model_config, 'max_position_embeddings',
                     getattr(model_config, 'n_positions',
                     getattr(model_config, 'n_ctx', float('inf'))))
