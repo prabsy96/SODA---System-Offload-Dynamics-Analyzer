@@ -78,6 +78,37 @@ soda-cli --taxbreak --kernel-db-path output/gpt2_.../kernel_database.json --powe
 
 Full CLI reference, pipelines, SLURM, and Docker: **[docs/USER_MANUAL.md](docs/USER_MANUAL.md)**
 
+## Offline vLLM profiling
+
+Use a CUDA environment with vLLM and a compatible PyTorch build. The engine must
+support `LLM(profiler_config=...)`, `start_profile()` and `stop_profile()`.
+
+```bash
+soda-cli -m gpt2 --engine vllm --execution-mode auto --precision float16 \
+  --batch-size 4 --seq-len 512 --max-new-tokens 32 --warmup 2 --runs 3 \
+  --chunked-prefill --max-num-batched-tokens 1024 --no-prefix-caching \
+  --output-dir output/
+```
+
+Repeat with `--execution-mode eager` for a baseline. The legacy `--vllm`
+flag defaults to eager. `--engine vllm` defaults to auto, allowing vLLM to
+choose compilation and CUDA Graph execution. Check observed graph launches
+in `vllm_metrics.json`. Use `--num-gpus` for local tensor parallelism.
+Omitting caching, chunking or token budget options uses engine defaults.
+
+Prompts share identical synthetic token IDs across requests and runs.
+`--prefix-caching` therefore measures repeated-prefix reuse after warmup.
+Use `--no-prefix-caching` for full prefill. Generation ignores EOS and SODA
+checks both input and output lengths.
+
+Each run directory contains raw worker traces, a merged `trace.json`, and
+profiled batch latency and generated tokens/s in `vllm_metrics.json`.
+Timing includes offline generation and instrumentation, excluding trace export.
+SODA expects one GPU trace per worker. Compare linked kernel counts with
+worker totals before interpreting launch metrics. CUDA Graph replay can
+execute many kernels per launch. Use eager mode for per-kernel TaxBreak.
+Parent-process allocator statistics are omitted for worker execution.
+
 ## Cerebras CSX inference telemetry
 
 On the ByteBoost host, use the SDK-pinned Model Zoo environment without

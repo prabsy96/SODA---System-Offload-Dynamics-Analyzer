@@ -897,8 +897,17 @@ def get_args_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--vllm",
         action="store_true",
-        help="Run inference using vLLM.",
+        help="Legacy alias for --engine vllm --execution-mode eager.",
     )
+    parser.add_argument("--engine", choices=["hf", "vllm"])
+    parser.add_argument("--execution-mode", choices=["auto", "eager"],
+                        help="Let vLLM optimize execution or force eager mode.")
+    parser.add_argument("--prefix-caching", dest="enable_prefix_caching",
+                        action=argparse.BooleanOptionalAction)
+    parser.add_argument("--chunked-prefill", dest="enable_chunked_prefill",
+                        action=argparse.BooleanOptionalAction)
+    parser.add_argument("--max-num-batched-tokens", type=int,
+                        help="vLLM scheduler token budget per iteration.")
     parser.add_argument(
         "--parallelism",
         dest="parallelism",
@@ -1118,6 +1127,26 @@ def parse_and_validate_args(args=None) -> argparse.Namespace:
     """Parse and validate command-line arguments."""
     parser = get_args_parser()
     parsed_args = parser.parse_args(args)
+    if parsed_args.vllm and parsed_args.engine == "hf":
+        parser.error("--vllm conflicts with --engine hf")
+    legacy = parsed_args.vllm and parsed_args.engine is None
+    parsed_args.engine = parsed_args.engine or ("vllm" if legacy else "hf")
+    parsed_args.vllm = parsed_args.engine == "vllm"
+    if parsed_args.vllm:
+        parsed_args.execution_mode = parsed_args.execution_mode or ("eager" if legacy else "auto")
+        if parsed_args.device != "cuda" or parsed_args.compile_type != "eager":
+            parser.error("vLLM requires CUDA and uses --execution-mode instead of --compile-type")
+        if parsed_args.microbench or parsed_args.moe_profile or parsed_args.taxbreak:
+            parser.error("Select --engine vllm during Stage 1 inference only")
+        if min(parsed_args.batch_size, parsed_args.seq_len, parsed_args.runs) < 1:
+            parser.error("vLLM requires positive batch size, sequence length and runs")
+        if parsed_args.max_num_batched_tokens is not None and parsed_args.max_num_batched_tokens < 1:
+            parser.error("--max-num-batched-tokens must be positive")
+    elif any(value is not None for value in (
+        parsed_args.execution_mode, parsed_args.enable_prefix_caching,
+        parsed_args.enable_chunked_prefill, parsed_args.max_num_batched_tokens,
+    )):
+        parser.error("vLLM execution and scheduling options require --engine vllm")
     
     # Validate arguments
     # --model is required unless running in --taxbreak mode
