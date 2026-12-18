@@ -10,6 +10,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "Apache-2.0 with additional terms" }
 authors = [{ name = "Prabhu Vellaisamy" }]
+maintainers = [{ name = "Prabhu Vellaisamy" }]
 classifiers = [
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3 :: Only",

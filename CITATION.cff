@@ -1,0 +1,10 @@
+cff-version: 1.2.0
+message: "Credit SODA to Prabhu Vellaisamy, Carnegie Mellon University. See the README for the two accompanying papers and LICENSE for attribution requirements."
+title: "SODA — System Offload Dynamics Analyzer"
+type: software
+authors:
+  - given-names: Prabhu
+    family-names: Vellaisamy
+    affiliation: Carnegie Mellon University
+    website: https://github.com/prabsy96
+repository-code: https://github.com/prabsy96/SODA---System-Offload-Dynamics-Analyzer

@@ -7,6 +7,10 @@
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 ![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)
 
+**Project owner and maintainer** · [Prabhu Vellaisamy](https://github.com/prabsy96), Carnegie Mellon University
+
+[How to credit SODA](#citation)
+
 LLM inference on GPUs wastes significant time between kernel launches — in Python dispatch, vendor library front-ends, and CUDA driver overhead. That time is invisible to conventional profilers.
 
 **SODA** instruments this gap. It decomposes the host-side overhead of every kernel invocation into four independently attributable components — Python translation, ATen dispatch, CUDA library overhead, and kernel launch floor — and maps them to the operations driving them. The result is a per-operation breakdown that tells you not just *that* your model is host-bound, but exactly *which layer* of the stack is the bottleneck and by how much.
@@ -130,6 +134,10 @@ MFU, and runtime-provided operation traces. They do not expose hardware PE
 occupancy, SRAM/fabric counters, or WSE-only energy.
 
 ## Citation
+
+When you use SODA in public materials, include the following credit as required by the [license](LICENSE).
+
+> SODA (System Offload Dynamics Analyzer) by Prabhu Vellaisamy, Carnegie Mellon University.
 
 If you use SODA in your research or product, **cite both papers**:
 
