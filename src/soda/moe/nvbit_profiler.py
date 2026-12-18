@@ -85,11 +85,15 @@ def nvbit_profile_inference(
     workload = []
     for name, default in (("batch_size", 1), ("seq_len", 128), ("max_new_tokens", 1)):
         value = generation_config.get(name, default)
-        if isinstance(value, str) and value.strip().isdecimal():
-            value = int(value)
-        if isinstance(value, bool) or not isinstance(value, Integral) or value <= 0:
-            return False, None, f"{name} must be a positive integer, got {value!r}"
-        workload.append(str(value))
+        error = f"{name} must be a positive integer"
+        try:
+            if isinstance(value, str):
+                value = int(value)
+            if isinstance(value, bool) or not isinstance(value, Integral) or value <= 0:
+                return False, None, error
+            workload.append(str(int(value)))
+        except (ValueError, OverflowError):
+            return False, None, error
 
     # Write expert_type_map to a temp JSON file for the NVBit tool
     with tempfile.NamedTemporaryFile(
