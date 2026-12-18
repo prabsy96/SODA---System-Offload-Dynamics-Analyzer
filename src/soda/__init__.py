@@ -17,13 +17,8 @@ from collections import defaultdict, deque
 from pathlib import Path
 from torch.profiler import ProfilerActivity, profile
 from typing import Any, DefaultDict, Dict, List, Optional, Set, Tuple
-try:
-    from vllm import LLM, SamplingParams
-    from vllm.profiler.layerwise_profile import layerwise_profile
-except ImportError:
-    LLM = None
-    SamplingParams = None
-    layerwise_profile = None
+
+from soda import vllm_engine
 
 # for fp8 e4m3 format support
 try:
@@ -673,6 +668,11 @@ class SodaAnalyzer:
             "num_gpus": getattr(self.tracer, "num_gpus", 1),
         }
         
+        if getattr(self.tracer, "use_vllm", False):
+            config["engine"] = "vllm"
+            config["compile_type"] = getattr(self.args, "execution_mode", "eager")
+            config["vllm"] = self.tracer.engine_metrics
+
         # Build output structure
         output = {
             "metadata": {
@@ -912,6 +912,14 @@ class ModelTracer:
             num_gpus=self.num_gpus,
         )
 
+        if self.use_vllm:
+            mode = getattr(args, "execution_mode", "eager")
+            self.experiment_name += f"_vllm_{mode}"
+            for key in ("enable_prefix_caching", "enable_chunked_prefill", "max_num_batched_tokens"):
+                value = getattr(args, key, None)
+                if value is not None:
+                    self.experiment_name += f"_{key}_{value}"
+
         # Output directory for trace: <output_dir>/<experiment_name>
         self.output_dir = args.output_dir / self.experiment_name
         utils.ensure_dir(self.output_dir)
@@ -1078,41 +1086,22 @@ class ModelTracer:
                     "memory_delta_mb": round(peak_alloc_mb - pre_mb, 2),
                 })
 
-    def make_synthetic_prompt(self, seq_len):
-        tokenizer = self.llm.get_tokenizer()
-        vocab = list(range(100, 100 + seq_len))
-        return tokenizer.decode(vocab, skip_special_tokens=True)
-
     def setup(self) -> None:
         """
         Loads the model/tokenizer and prepares synthetic inputs.
         """
 
         # Load model and tokenizer
+        if self.use_vllm:
+            if not self._has_cuda or not self.is_decoder:
+                raise RuntimeError("vLLM profiling requires CUDA and a text generation model")
+            vllm_engine.setup_engine(self)
+            return
         if self.is_whisper:
             self.model, self.tokenizer = self.load_whisper()
             # FIX: Generate audio inputs for Whisper, not text inputs
             print(f"Generating synthetic audio input: batch_size={self.batch_size}, seq_len={self.seq_len}")
             self.model_inputs = self.generate_audio_inputs()
-        elif self.use_vllm:
-            if LLM is None or SamplingParams is None:
-                raise RuntimeError("vLLM requested with --vllm, but the vllm package is not installed.")
-            if not self._has_cuda:
-                raise RuntimeError("vLLM requested with --vllm, but CUDA is not available.")
-            self.llm = LLM(
-                model=self.model_name,
-                trust_remote_code=self.trust_remote_code,
-                enforce_eager=True,  # Disable cudagraph
-                tensor_parallel_size=self.num_gpus,
-                # dtype=self.args.precision,
-                dtype=self.args.precision if not self.is_fp8 else "float16",
-                quantization= "fp8" if self.is_fp8 else None
-            )
-            self.sampling_params = SamplingParams(
-                temperature=0.0,
-                max_tokens=self.max_new_tokens
-            )
-            self.model_inputs = [self.make_synthetic_prompt(self.seq_len)] * self.batch_size
         elif self.is_decoder:
             self.model, self.tokenizer = self.load_decoder()
             # print(f"Generating synthetic input: batch_size={self.batch_size}, seq_len={self.seq_len}")
@@ -1534,7 +1523,7 @@ class ModelTracer:
         print(f"Chrome trace file generated at: {self.trace_file}")
 
         # Build memory metrics from snapshots captured during setup/trace
-        if self._has_cuda:
+        if self._has_cuda and not self.use_vllm:
             self.memory_metrics = {
                 "model_memory_mb": round(self._model_memory_bytes / (1024**2), 2),
                 "model_memory_reserved_mb": round(self._model_memory_reserved_bytes / (1024**2), 2),
@@ -1554,7 +1543,19 @@ class ModelTracer:
         """
         self.events = utils.collect_events(self.trace_data)
         print(f"Collected {len(self.events.get('cpu', []))} cpu events, {len(self.events.get('cuda', []))} cuda events.")
-        self.sequences = utils.link_sequences(self.events)
+        if self.use_vllm:
+            self.sequences = []
+            for worker in range(self.num_gpus):
+                entries = [e for e in self.trace_data["traceEvents"] if e["soda_worker"] == worker]
+                worker_events = utils.collect_events({"traceEvents": entries})
+                self.sequences.extend(utils.link_sequences(worker_events))
+            self.sequences.sort(key=lambda seq: seq["kernel"]["ts"])
+            self.engine_metrics["linked_kernels"] = len(self.sequences)
+            if len(self.sequences) < len(self.events["gpu"]["kernels"]):
+                print("Partial launch coverage: TaxBreak metrics cover linked kernels only.")
+            utils.save_json(self.output_dir / "vllm_metrics.json", self.engine_metrics)
+        else:
+            self.sequences = utils.link_sequences(self.events)
         print(f"Collected {len(self.sequences)} event sequences.")
 
     def trace_forward_pass_for_whisper(self) -> None:
@@ -1977,109 +1978,50 @@ class ModelTracer:
         prof.export_chrome_trace(str(self.trace_file))
 
     def trace_with_vllm(self) -> None:
-        """Profile model inference using vLLM."""
-        if layerwise_profile is None:
-            raise RuntimeError("vLLM profiling requested, but vLLM profiler support is unavailable.")
+        """Time synchronous offline generation, excluding trace export."""
+        for _ in range(self.args.warmup):
+            vllm_engine.generate(self)
 
-        print("=== Profiling with vLLM ===")
-        prompts = self.model_inputs
-        num_runs = getattr(self.args, "runs", 1)
+        runs = getattr(self.args, "runs", 1)
+        first, count = _resolve_energy_measure_window(runs, getattr(self.args, "energy_measure_runs", 5))
+        sampler = self._make_power_sampler()
+        self.llm.start_profile()
+        sampling_start = None
+        elapsed = 0.0
+        try:
+            profile_start = time.perf_counter()
+            for index in range(runs):
+                if index == first:
+                    sampler.start()
+                    sampling_start = time.perf_counter()
+                    initial_energy = self._read_energy_counter_mj()
+                start = time.perf_counter()
+                vllm_engine.generate(self)
+                elapsed += time.perf_counter() - start
+            final_energy = self._read_energy_counter_mj()
+            end = time.perf_counter()
+        finally:
+            try:
+                if sampling_start is not None:
+                    sampler.stop()
+            finally:
+                self.llm.stop_profile()
 
-        # Warmup
-        for _ in range(max(0, self.args.warmup)):
-            self.llm.generate(prompts, self.sampling_params)
-        self._sync_device()
-
-        # Reset memory stats and capture baseline after warmup.
-        self._reset_memory_stats()
-        self._capture_pre_inference_memory()
-
-        if self._has_cuda:
-            utils.report_gpu_clocks(context="after vLLM warmup, before profiling")
-
-        _profile_wall_start = time.perf_counter()
-        _sampler = self._make_power_sampler()
-        _energy_start_mj: Optional[float] = None
-        _energy_wall_start: Optional[float] = None
-        _sampling_wall_start: Optional[float] = None
-        _sampling_wall_end: Optional[float] = None
-        _energy_start_idx, _energy_measure_runs = _resolve_energy_measure_window(
-            num_runs,
-            getattr(self.args, "energy_measure_runs", 5),
+        if initial_energy is not None and final_energy is not None:
+            self._inference_energy_measurement = _build_inference_energy_measurement(
+                final_energy - initial_energy, end - sampling_start, count
+            ) or {}
+        self._capture_power_results(sampler, profile_start, end, sampling_start, end)
+        self.num_profiled_runs = runs
+        self.torch_measured_inference_time_us = elapsed * 1e6 / runs
+        self.engine_metrics.update(
+            mean_batch_ms=elapsed * 1000 / runs,
+            output_tokens_per_second=self.batch_size * self.max_new_tokens * runs / elapsed,
+            runs=runs, batch_size=self.batch_size, prompt_tokens=self.seq_len,
+            output_tokens=self.max_new_tokens,
         )
+        vllm_engine.export_trace(self)
 
-        if self._has_cuda and self.num_gpus == 1:
-            start_event = torch.cuda.Event(enable_timing=True)
-            end_event = torch.cuda.Event(enable_timing=True)
-            start_event.record()
-        else:
-            self._sync_device()
-            wall_start = time.perf_counter()
-
-        with layerwise_profile(num_running_seqs=len(prompts)) as prof:
-            for run_idx in range(num_runs):
-                _is_last = (run_idx == num_runs - 1)
-                _is_energy_start = (run_idx == _energy_start_idx)
-                if _is_energy_start:
-                    _sampler.start()
-                    self._sync_device()
-                    _energy_start_mj = self._read_energy_counter_mj()
-                    _energy_wall_start = time.perf_counter()
-                    _sampling_wall_start = _energy_wall_start
-
-                self.llm.generate(prompts, self.sampling_params)
-                self._sync_device()
-
-                if _is_last:
-                    _sampler.stop()
-                    _sampling_wall_end = time.perf_counter()
-                    if _energy_start_mj is not None and _energy_wall_start is not None:
-                        _energy_end_mj = self._read_energy_counter_mj()
-                        _energy_wall_end = time.perf_counter()
-                        if _energy_end_mj is not None:
-                            _dur_s_total = _energy_wall_end - _energy_wall_start
-                            _delta_mj_total = _energy_end_mj - _energy_start_mj
-                            _measurement = _build_inference_energy_measurement(
-                                _delta_mj_total,
-                                _dur_s_total,
-                                _energy_measure_runs,
-                            )
-                            if _measurement is not None:
-                                self._inference_energy_measurement = _measurement
-                            else:
-                                print(
-                                    "Warning: NVML energy counter returned zero/invalid delta"
-                                    " — counter may not be supported on this GPU or"
-                                    " the measurement window was too short."
-                                    " energy_balance will be null in power_report.json.",
-                                    file=sys.stderr,
-                                )
-
-        if self._has_cuda and self.num_gpus == 1:
-            end_event.record()
-            torch.cuda.synchronize()
-            total_time_us = utils.ms_to_us(start_event.elapsed_time(end_event))
-        else:
-            self._sync_device()
-            wall_end = time.perf_counter()
-            total_time_us = (wall_end - wall_start) * 1e6
-
-        self.torch_measured_inference_time_us = total_time_us / num_runs
-        _profile_wall_end = time.perf_counter()
-        self._capture_power_results(
-            sampler=_sampler,
-            profile_start_s=_profile_wall_start,
-            profile_end_s=_profile_wall_end,
-            sampling_start_s=_sampling_wall_start,
-            sampling_end_s=_sampling_wall_end,
-        )
-
-        self.num_profiled_runs = num_runs
-        self._capture_peak_memory()
-
-        print(f"Mean time per inference: {utils.us_to_ms(self.torch_measured_inference_time_us):.2f} ms")
-        print("vLLM profiling complete, exporting trace...")
-        prof.export_chrome_trace(str(self.trace_file))
 
 def main() -> int:
     """Main entry point for the SODA CLI."""
