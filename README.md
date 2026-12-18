@@ -7,7 +7,7 @@
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 ![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)
 
-**Project owner and maintainer** · [Prabhu Vellaisamy](https://github.com/prabsy96), Carnegie Mellon University
+**Project owner and maintainer** · [Prabhu Vellaisamy](https://github.com/prabsy96)
 
 [How to credit SODA](#citation)
 
@@ -137,7 +137,7 @@ occupancy, SRAM/fabric counters, or WSE-only energy.
 
 When you use SODA in public materials, include the following credit as required by the [license](LICENSE).
 
-> SODA (System Offload Dynamics Analyzer) by Prabhu Vellaisamy, Carnegie Mellon University.
+> Prabhu Vellaisamy developed SODA (System Offload Dynamics Analyzer) during his time at Carnegie Mellon University.
 
 If you use SODA in your research or product, **cite both papers**:
 
