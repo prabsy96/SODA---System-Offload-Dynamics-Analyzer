@@ -785,17 +785,28 @@ class SodaLogger:
         self.logger.handlers.clear()
 
 
-def _compute_kv_cache_bytes(past_key_values) -> int:
+def _compute_kv_cache_bytes(past_key_values) -> Optional[int]:
     """Sum actual bytes of all K and V tensors in a HuggingFace KV cache.
     Handles DynamicCache/StaticCache (HF>=4.36) and legacy tuple-of-tuples.
-    Returns 0 for None or unrecognised types.
+    Return None for packed caches whose backend-specific storage and
+    quantization metadata cannot be measured from the residual tensors.
     """
     if past_key_values is None:
         return 0
+
+    def has_packed_cache(obj):
+        return any(hasattr(obj, name) for name in (
+            "_quantized_keys", "_quantized_values", "_quantized_key_cache", "_quantized_value_cache",
+        ))
+
+    if has_packed_cache(past_key_values):
+        return None
     layers = getattr(past_key_values, "layers", None)
     if layers is not None:
         total = 0
         for layer in layers:
+            if has_packed_cache(layer):
+                return None
             if not getattr(layer, "is_initialized", True):
                 continue
             for name in ("keys", "values"):
@@ -1531,7 +1542,10 @@ class ModelTracer:
                 "peak_memory_allocated_mb": round(self._peak_allocated_bytes / (1024**2), 2),
                 "peak_memory_reserved_mb": round(self._peak_reserved_bytes / (1024**2), 2),
                 "memory_delta_mb": round((self._peak_allocated_bytes - self._pre_inference_bytes) / (1024**2), 2),
-                "kv_cache_mb": round(self._kv_cache_bytes / (1024**2), 2),
+                "kv_cache_mb": (
+                    round(self._kv_cache_bytes / (1024**2), 2)
+                    if self._kv_cache_bytes is not None else None
+                ),
             }
 
     def process(self) -> None:
@@ -1839,7 +1853,7 @@ class ModelTracer:
                     getattr(_last_kv_output, "past_key_values", None)
                 )
             except Exception:
-                self._kv_cache_bytes = 0
+                self._kv_cache_bytes = None
             finally:
                 del _last_kv_output
 
