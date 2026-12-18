@@ -352,20 +352,21 @@ def load_model(
     attn_implementation: str,
     dtype: torch.dtype = torch.bfloat16,
     device: str = "cuda",
+    trust_remote_code: bool = False,
 ) -> Tuple[Any, Any]:
     """Load a HuggingFace model with specified attention implementation."""
     if not HAS_TRANSFORMERS:
         raise ImportError("transformers library required")
 
     tokenizer = transformers.AutoTokenizer.from_pretrained(
-        model_name, trust_remote_code=False
+        model_name, trust_remote_code=trust_remote_code
     )
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
         tokenizer.pad_token_id = tokenizer.eos_token_id
 
     config = transformers.AutoConfig.from_pretrained(
-        model_name, trust_remote_code=False
+        model_name, trust_remote_code=trust_remote_code
     )
     if hasattr(config, "pad_token_id") and config.pad_token_id is None:
         config.pad_token_id = tokenizer.eos_token_id
@@ -378,7 +379,7 @@ def load_model(
     load_kwargs = dict(
         config=config,
         device_map=device,
-        trust_remote_code=False,
+        trust_remote_code=trust_remote_code,
         attn_implementation=attn_implementation,
     )
 
@@ -574,6 +575,7 @@ def profile_eager_mode(
     warmup: int = 5,
     runs: int = 3,
     dtype: torch.dtype = torch.bfloat16,
+    trust_remote_code: bool = False,
 ) -> OptimizationResult:
     """Profile model in eager mode (baseline)."""
     print("\n" + "=" * 60)
@@ -582,7 +584,9 @@ def profile_eager_mode(
     sys.stdout.flush()
 
     try:
-        model, tokenizer = load_model(model_name, "eager", dtype)
+        model, tokenizer = load_model(
+            model_name, "eager", dtype, trust_remote_code=trust_remote_code
+        )
         inputs = generate_inputs(tokenizer, batch_size, seq_len)
         result = _profile_mode("eager", model, inputs, output_dir, warmup, runs)
 
@@ -606,6 +610,7 @@ def profile_flash_attention(
     warmup: int = 5,
     runs: int = 3,
     dtype: torch.dtype = torch.bfloat16,
+    trust_remote_code: bool = False,
 ) -> OptimizationResult:
     """Profile model with FlashAttention-2."""
     print("\n" + "=" * 60)
@@ -627,7 +632,9 @@ def profile_flash_attention(
             return _make_skipped_result("flash_attention", msg)
 
     try:
-        model, tokenizer = load_model(model_name, "flash_attention_2", dtype)
+        model, tokenizer = load_model(
+            model_name, "flash_attention_2", dtype, trust_remote_code=trust_remote_code
+        )
         inputs = generate_inputs(tokenizer, batch_size, seq_len)
         result = _profile_mode("flash_attention", model, inputs, output_dir, warmup, runs)
 
@@ -651,6 +658,7 @@ def profile_torch_compile(
     warmup: int = 5,
     runs: int = 3,
     dtype: torch.dtype = torch.bfloat16,
+    trust_remote_code: bool = False,
 ) -> OptimizationResult:
     """
     Profile model with torch.compile(mode="reduce-overhead").
@@ -663,7 +671,9 @@ def profile_torch_compile(
     sys.stdout.flush()
 
     try:
-        model, tokenizer = load_model(model_name, "sdpa", dtype)
+        model, tokenizer = load_model(
+            model_name, "sdpa", dtype, trust_remote_code=trust_remote_code
+        )
         inputs = generate_inputs(tokenizer, batch_size, seq_len)
 
         print("Compiling model with torch.compile(mode='reduce-overhead')...")
@@ -707,6 +717,7 @@ def profile_cuda_graphs_manual(
     warmup: int = 5,
     runs: int = 3,
     dtype: torch.dtype = torch.bfloat16,
+    trust_remote_code: bool = False,
 ) -> OptimizationResult:
     """
     Profile model with manual CUDA Graph capture.
@@ -718,7 +729,9 @@ def profile_cuda_graphs_manual(
     sys.stdout.flush()
 
     try:
-        model, tokenizer = load_model(model_name, "sdpa", dtype)
+        model, tokenizer = load_model(
+            model_name, "sdpa", dtype, trust_remote_code=trust_remote_code
+        )
         inputs = generate_inputs(tokenizer, batch_size, seq_len)
 
         static_input_ids = inputs["input_ids"].clone()
@@ -796,6 +809,7 @@ def run_optimization_comparison(
     warmup: int = 5,
     runs: int = 3,
     dtype_str: str = "bfloat16",
+    trust_remote_code: bool = False,
 ) -> ComparisonReport:
     """Run TaxBreak decomposition under all optimization modes."""
     print("=" * 80)
@@ -830,16 +844,20 @@ def run_optimization_comparison(
     )
 
     report.results["eager"] = profile_eager_mode(
-        model_name, batch_size, seq_len, output_dir, warmup, runs, dtype
+        model_name, batch_size, seq_len, output_dir, warmup, runs, dtype,
+        trust_remote_code=trust_remote_code,
     )
     report.results["flash_attention"] = profile_flash_attention(
-        model_name, batch_size, seq_len, output_dir, warmup, runs, dtype
+        model_name, batch_size, seq_len, output_dir, warmup, runs, dtype,
+        trust_remote_code=trust_remote_code,
     )
     report.results["torch_compile"] = profile_torch_compile(
-        model_name, batch_size, seq_len, output_dir, warmup, runs, dtype
+        model_name, batch_size, seq_len, output_dir, warmup, runs, dtype,
+        trust_remote_code=trust_remote_code,
     )
     report.results["cuda_graphs_manual"] = profile_cuda_graphs_manual(
-        model_name, batch_size, seq_len, output_dir, warmup, runs, dtype
+        model_name, batch_size, seq_len, output_dir, warmup, runs, dtype,
+        trust_remote_code=trust_remote_code,
     )
 
     # =========================================================================
@@ -1003,6 +1021,10 @@ def main():
         choices=["float32", "float16", "bfloat16"],
     )
 
+    parser.add_argument(
+        "--trust-remote-code", action="store_true",
+        help="Allow execution of custom Python code from the model repository.",
+    )
     args = parser.parse_args()
 
     if not torch.cuda.is_available():
@@ -1018,6 +1040,7 @@ def main():
             warmup=args.warmup,
             runs=args.runs,
             dtype_str=args.dtype,
+            trust_remote_code=args.trust_remote_code,
         )
     except Exception as e:
         print(f"Error: {e}")

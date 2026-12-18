@@ -44,6 +44,10 @@ def run_single_experiment(model: str, bs: int, idx: int, total: int):
         str(cfg_path), "--disable_version_check", "-o", str(run_out_dir),
     ]
     env = os.environ.copy()
+    venv_bin = Path(VENV_PYTHON).parent
+    env.pop("PYTHONHOME", None)
+    env["VIRTUAL_ENV"] = str(venv_bin.parent)
+    env["PATH"] = os.pathsep.join(filter(None, (str(venv_bin), env.get("PATH"))))
     source_dir = str(CONFIG_DIR.parents[1] / "src")
     env["PYTHONPATH"] = os.pathsep.join(filter(None, (source_dir, env.get("PYTHONPATH"))))
 

@@ -16,6 +16,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from numbers import Integral
 from pathlib import Path
 from typing import Dict, Optional, Tuple
 
@@ -81,6 +82,15 @@ def nvbit_profile_inference(
     if not nvbit_lib_path.exists():
         return False, None, f"NVBit lib not found: {nvbit_lib_path}"
 
+    workload = []
+    for name, default in (("batch_size", 1), ("seq_len", 128), ("max_new_tokens", 1)):
+        value = generation_config.get(name, default)
+        if isinstance(value, str) and value.strip().isdecimal():
+            value = int(value)
+        if isinstance(value, bool) or not isinstance(value, Integral) or value <= 0:
+            return False, None, f"{name} must be a positive integer, got {value!r}"
+        workload.append(str(value))
+
     # Write expert_type_map to a temp JSON file for the NVBit tool
     with tempfile.NamedTemporaryFile(
         mode="w", suffix=".json", delete=False, prefix="soda_expert_map_"
@@ -101,9 +111,7 @@ def nvbit_profile_inference(
         # Pass caller-supplied values as data, never as part of Python source.
         cmd = [
             sys.executable, "-c", _INFERENCE_SCRIPT, model_name,
-            str(int(generation_config.get("batch_size", 1))),
-            str(int(generation_config.get("seq_len", 128))),
-            str(int(generation_config.get("max_new_tokens", 1))),
+            *workload,
             str(generation_config.get("precision", "bfloat16")),
             "1" if generation_config.get("trust_remote_code") is True else "0",
         ]
