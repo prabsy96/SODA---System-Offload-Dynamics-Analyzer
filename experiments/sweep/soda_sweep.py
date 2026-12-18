@@ -47,6 +47,8 @@ def get_gpu_suffix() -> str:
 def main() -> None:
     ensure_env_loaded()
 
+    # Set SODA_TRUST_REMOTE_CODE=1 only if you trust every model in the sweep.
+    trust_remote_code = os.environ.get("SODA_TRUST_REMOTE_CODE") == "1"
     sweep_roots = set()
     gpu_suffix = get_gpu_suffix()
 
@@ -135,7 +137,7 @@ def main() -> None:
         run_precision = cfg.get("precision", precision)
 
         try:
-            model_config = AutoConfig.from_pretrained(model, trust_remote_code=False)
+            model_config = AutoConfig.from_pretrained(model, trust_remote_code=trust_remote_code)
             max_pos = getattr(model_config, 'max_position_embeddings',
                     getattr(model_config, 'n_positions',
                     getattr(model_config, 'n_ctx', float('inf'))))
@@ -169,6 +171,8 @@ def main() -> None:
                 "--warmup", warmup,
                 "--runs", runs,
             ]
+            if trust_remote_code:
+                cli_args.append("--trust-remote-code")
             args = utils.parse_and_validate_args(cli_args)
 
             tracer = None

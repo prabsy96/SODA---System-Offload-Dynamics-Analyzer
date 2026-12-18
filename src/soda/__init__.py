@@ -792,7 +792,18 @@ def _compute_kv_cache_bytes(past_key_values) -> int:
     """
     if past_key_values is None:
         return 0
-    # DynamicCache / StaticCache (transformers >= 4.36)
+    layers = getattr(past_key_values, "layers", None)
+    if layers is not None:
+        total = 0
+        for layer in layers:
+            if not getattr(layer, "is_initialized", True):
+                continue
+            for name in ("keys", "values"):
+                tensor = getattr(layer, name, None)
+                if tensor is not None:
+                    total += tensor.element_size() * tensor.nelement()
+        return total
+    # Older DynamicCache / StaticCache layouts
     if hasattr(past_key_values, "key_cache") and hasattr(past_key_values, "value_cache"):
         return sum(
             k.element_size() * k.nelement() + v.element_size() * v.nelement()
